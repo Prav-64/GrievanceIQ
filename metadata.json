@@ -1,0 +1,8 @@
+{
+  "name": "GrievanceIQ — Grievance Intelligence Command Center",
+  "description": "Enterprise grievance intelligence and predictive governance command center for monitoring cases, SLA compliance, district hotspots, and citizen redressal.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

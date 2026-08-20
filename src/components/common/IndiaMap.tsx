@@ -1,0 +1,404 @@
+import React, { useEffect, useRef } from 'react';
+import L from 'leaflet';
+import { RotateCcw } from 'lucide-react';
+import { StateMetric, DistrictMetric } from '../../types';
+import { AppLanguage, TRANSLATIONS } from '../../utils/translations';
+
+// CartoDB Voyager Clean Tiles
+const MAP_TILE_URL = 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
+const MAP_ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>';
+
+// Coordinates
+const STATE_COORDINATES: Record<string, { lat: number; lng: number; zoom: number }> = {
+  MH: { lat: 19.7515, lng: 75.7139, zoom: 6 },
+  UP: { lat: 26.8467, lng: 80.9462, zoom: 6 },
+  DL: { lat: 28.7041, lng: 77.1025, zoom: 9 },
+  KA: { lat: 15.3173, lng: 75.7139, zoom: 6 },
+  TN: { lat: 11.1271, lng: 78.6569, zoom: 6 },
+  GJ: { lat: 22.2587, lng: 71.1924, zoom: 6 },
+  RJ: { lat: 27.0238, lng: 74.2179, zoom: 6 },
+  WB: { lat: 22.9868, lng: 87.8550, zoom: 6 },
+  MP: { lat: 22.9734, lng: 78.6569, zoom: 6 },
+  BR: { lat: 25.0961, lng: 85.3131, zoom: 6 },
+  TS: { lat: 18.1124, lng: 79.0193, zoom: 6 },
+  KL: { lat: 10.8505, lng: 76.2711, zoom: 6 },
+  PB: { lat: 31.1471, lng: 75.3412, zoom: 7 },
+  OR: { lat: 20.9517, lng: 85.0985, zoom: 6 },
+  AS: { lat: 26.2006, lng: 92.9376, zoom: 6 },
+};
+
+const DISTRICT_COORDINATES: Record<string, { lat: number; lng: number }> = {
+  'Mumbai Suburban': { lat: 19.0760, lng: 72.8777 },
+  'Pune': { lat: 18.5204, lng: 73.8567 },
+  'Nagpur': { lat: 21.1458, lng: 79.0882 },
+  'Nashik': { lat: 19.9975, lng: 73.7898 },
+  'Thane': { lat: 19.2183, lng: 72.9781 },
+  'Lucknow': { lat: 26.8467, lng: 80.9462 },
+  'Kanpur Nagar': { lat: 26.4499, lng: 80.3319 },
+  'Varanasi': { lat: 25.3176, lng: 82.9739 },
+  'Prayagraj': { lat: 25.4358, lng: 81.8463 },
+  'Agra': { lat: 27.1767, lng: 78.0081 },
+  'Central Delhi': { lat: 28.6448, lng: 77.2167 },
+  'South Delhi': { lat: 28.4817, lng: 77.1873 },
+  'East Delhi': { lat: 28.6277, lng: 77.2950 },
+  'Bengaluru Urban': { lat: 12.9716, lng: 77.5946 },
+  'Mysuru': { lat: 12.2958, lng: 76.6394 },
+  'Dharwad': { lat: 15.4589, lng: 75.0078 },
+  'Chennai': { lat: 13.0827, lng: 80.2707 },
+  'Coimbatore': { lat: 11.0168, lng: 76.9558 },
+  'Madurai': { lat: 9.9252, lng: 78.1198 },
+  'Ahmedabad': { lat: 23.0225, lng: 72.5714 },
+  'Surat': { lat: 21.1702, lng: 72.8311 },
+  'Vadodara': { lat: 22.3072, lng: 73.1812 },
+  'Jaipur': { lat: 26.9124, lng: 75.7873 },
+  'Jodhpur': { lat: 26.2389, lng: 73.0243 },
+  'Kolkata': { lat: 22.5726, lng: 88.3639 },
+  'Howrah': { lat: 22.5958, lng: 88.2636 },
+  'Bhopal': { lat: 23.2599, lng: 77.4126 },
+  'Indore': { lat: 22.7196, lng: 75.8577 },
+  'Patna': { lat: 25.5941, lng: 85.1376 },
+  'Gaya': { lat: 24.7914, lng: 85.0002 },
+  'Hyderabad': { lat: 17.3850, lng: 78.4867 },
+  'Thiruvananthapuram': { lat: 8.5241, lng: 76.9366 },
+  'Ernakulam': { lat: 9.9816, lng: 76.2999 },
+  'Ludhiana': { lat: 30.9010, lng: 75.8573 },
+  'Khordha (Bhubaneswar)': { lat: 20.2961, lng: 85.8245 },
+  'Kamrup Metropolitan (Guwahati)': { lat: 26.1445, lng: 91.7362 },
+};
+
+interface IndiaMapProps {
+  states: StateMetric[];
+  activeLayer: 'pending' | 'sla' | 'sentiment' | 'hotspots' | 'volume';
+  onLayerChange: (layer: 'pending' | 'sla' | 'sentiment' | 'hotspots' | 'volume') => void;
+  selectedState: StateMetric | null;
+  onSelectState: (state: StateMetric | null) => void;
+  onSelectDistrict?: (district: DistrictMetric) => void;
+  language?: AppLanguage;
+}
+
+export const IndiaMap: React.FC<IndiaMapProps> = ({
+  states,
+  activeLayer,
+  onLayerChange,
+  selectedState,
+  onSelectState,
+  onSelectDistrict,
+  language = 'en',
+}) => {
+  const t = TRANSLATIONS[language];
+  const mapContainerRef = useRef<HTMLDivElement>(null);
+  const mapInstanceRef = useRef<L.Map | null>(null);
+  const markersLayerRef = useRef<L.LayerGroup | null>(null);
+
+  // Helper to calculate marker color based on active layer
+  const getMetricColor = (state: StateMetric) => {
+    if (activeLayer === 'pending' || activeLayer === 'volume') {
+      if (state.pendingLoad > 10000) return '#b91c1c'; // red
+      if (state.pendingLoad > 6000) return '#d97706'; // amber
+      return '#0f172a'; // dark slate
+    }
+    if (activeLayer === 'sla') {
+      if (state.slaCompliancePct < 78) return '#b91c1c';
+      if (state.slaCompliancePct < 85) return '#d97706';
+      return '#0f172a';
+    }
+    if (activeLayer === 'sentiment') {
+      if (state.sentimentScore < -0.3) return '#b91c1c';
+      if (state.sentimentScore < 0) return '#d97706';
+      return '#0f172a';
+    }
+    if (activeLayer === 'hotspots') {
+      if (state.riskLevel === 'Critical') return '#b91c1c';
+      if (state.riskLevel === 'High') return '#d97706';
+      return '#0f172a';
+    }
+    return '#0f172a';
+  };
+
+  // Initialize Leaflet Map
+  useEffect(() => {
+    if (!mapContainerRef.current) return;
+
+    if (!mapInstanceRef.current) {
+      const map = L.map(mapContainerRef.current, {
+        center: [22.5, 78.9],
+        zoom: 4.8,
+        minZoom: 4,
+        maxZoom: 10,
+        zoomControl: true,
+      });
+
+      L.tileLayer(MAP_TILE_URL, {
+        attribution: MAP_ATTRIBUTION,
+        maxZoom: 18,
+      }).addTo(map);
+
+      const markersGroup = L.layerGroup().addTo(map);
+      markersLayerRef.current = markersGroup;
+      mapInstanceRef.current = map;
+    }
+
+    return () => {
+      if (mapInstanceRef.current) {
+        mapInstanceRef.current.remove();
+        mapInstanceRef.current = null;
+      }
+    };
+  }, []);
+
+  // Update Leaflet Badges & Pins
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    const markersGroup = markersLayerRef.current;
+    if (!map || !markersGroup) return;
+
+    markersGroup.clearLayers();
+
+    if (selectedState) {
+      const stateCoord = STATE_COORDINATES[selectedState.stateCode] || { lat: 20.5937, lng: 78.9629, zoom: 6 };
+      map.setView([stateCoord.lat, stateCoord.lng], stateCoord.zoom, { animate: true });
+
+      selectedState.districts.forEach((dist) => {
+        const coords = DISTRICT_COORDINATES[dist.districtName] || {
+          lat: stateCoord.lat + (Math.random() - 0.5) * 1.1,
+          lng: stateCoord.lng + (Math.random() - 0.5) * 1.1,
+        };
+
+        let distBadgeValue = '';
+        let distColor = '#0f172a';
+
+        if (activeLayer === 'pending') {
+          distBadgeValue = dist.pendingLoad > 999 ? (dist.pendingLoad / 1000).toFixed(1) + 'k' : `${dist.pendingLoad}`;
+          distColor = dist.pendingLoad > 2000 ? '#b91c1c' : dist.pendingLoad > 1000 ? '#d97706' : '#0f172a';
+        } else if (activeLayer === 'sla') {
+          distBadgeValue = `${dist.slaCompliancePct.toFixed(0)}%`;
+          distColor = dist.slaCompliancePct < 80 ? '#b91c1c' : dist.slaCompliancePct < 88 ? '#d97706' : '#059669';
+        } else if (activeLayer === 'hotspots') {
+          distBadgeValue = dist.predictedHotspot || dist.riskLevel === 'Critical' ? 'CRIT' : dist.riskLevel === 'High' ? 'WARN' : 'OK';
+          distColor = dist.predictedHotspot || dist.riskLevel === 'Critical' ? '#b91c1c' : dist.riskLevel === 'High' ? '#d97706' : '#059669';
+        } else if (activeLayer === 'sentiment') {
+          distBadgeValue = dist.sentimentScore > 0 ? `+${dist.sentimentScore.toFixed(1)}` : `${dist.sentimentScore.toFixed(1)}`;
+          distColor = dist.sentimentScore < -0.2 ? '#b91c1c' : dist.sentimentScore < 0.1 ? '#d97706' : '#059669';
+        } else {
+          distBadgeValue = dist.totalGrievances > 999 ? (dist.totalGrievances / 1000).toFixed(1) + 'k' : `${dist.totalGrievances}`;
+          distColor = '#0f172a';
+        }
+
+        // Interactive District Badge Marker
+        const customIcon = L.divIcon({
+          className: 'leaflet-custom-marker',
+          html: `
+            <div style="background-color: ${distColor}; min-width: 32px; height: 32px; padding: 0 4px; border-radius: 9999px; border: 2px solid white; box-shadow: 0 2px 5px rgba(0,0,0,0.25); display: flex; align-items: center; justify-content: center; color: white; font-weight: bold; font-size: 10px; font-family: monospace; cursor: pointer;">
+              ${distBadgeValue}
+            </div>
+          `,
+          iconSize: [32, 32],
+          iconAnchor: [16, 16],
+        });
+
+        const marker = L.marker([coords.lat, coords.lng], { icon: customIcon }).addTo(markersGroup);
+
+        marker.bindPopup(`
+          <div style="font-family: sans-serif; min-width: 180px; padding: 4px;">
+            <div style="font-weight: bold; font-size: 13px; color: #0f172a; margin-bottom: 2px;">${dist.districtName}</div>
+            <div style="font-size: 11px; color: #64748b; margin-bottom: 6px;">${selectedState.stateName} • <span style="color:${distColor}; font-weight:bold;">${dist.riskLevel} Risk</span></div>
+            <div style="display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 3px;">
+              <span style="color: #64748b;">${t.thPending}:</span>
+              <strong style="color: #0f172a;">${dist.pendingLoad.toLocaleString()}</strong>
+            </div>
+            <div style="display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 3px;">
+              <span style="color: #64748b;">${t.thSlaCompliance}:</span>
+              <strong style="color: ${dist.slaCompliancePct > 80 ? '#059669' : '#d97706'};">${dist.slaCompliancePct}%</strong>
+            </div>
+            <div style="display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 3px;">
+              <span style="color: #64748b;">${t.thResolved}:</span>
+              <strong style="color: #0f172a;">${dist.resolvedCount.toLocaleString()}</strong>
+            </div>
+            <div style="display: flex; justify-content: space-between; font-size: 11px;">
+              <span style="color: #64748b;">ML Hotspot:</span>
+              <strong style="color: ${dist.predictedHotspot ? '#b91c1c' : '#059669'};">${dist.predictedHotspot ? 'Active Hotspot' : 'Normal'}</strong>
+            </div>
+          </div>
+        `);
+
+        marker.on('click', () => {
+          if (onSelectDistrict) onSelectDistrict(dist);
+        });
+      });
+    } else {
+      map.setView([22.5, 78.9], 4.8, { animate: true });
+
+      states.forEach((st) => {
+        const coords = STATE_COORDINATES[st.stateCode];
+        if (!coords) return;
+
+        const color = getMetricColor(st);
+        let badgeValue = '';
+        if (activeLayer === 'pending') {
+          badgeValue = (st.pendingLoad / 1000).toFixed(1) + 'k';
+        } else if (activeLayer === 'sla') {
+          badgeValue = `${st.slaCompliancePct.toFixed(0)}%`;
+        } else if (activeLayer === 'hotspots') {
+          badgeValue = st.isPredictedHotspot ? 'CRIT' : 'OK';
+        } else if (activeLayer === 'sentiment') {
+          badgeValue = st.sentimentScore > 0 ? `+${st.sentimentScore.toFixed(2)}` : `${st.sentimentScore.toFixed(2)}`;
+        } else {
+          badgeValue = (st.totalGrievances / 1000).toFixed(0) + 'k';
+        }
+
+        // Interactive State Hub Badge with State Code & Load
+        const customIcon = L.divIcon({
+          className: 'leaflet-state-marker',
+          html: `
+            <div style="background-color: ${color}; width: 38px; height: 38px; border-radius: 8px; border: 2px solid white; box-shadow: 0 2px 6px rgba(0,0,0,0.22); display: flex; flex-direction: column; align-items: center; justify-content: center; color: white; cursor: pointer; transition: transform 0.15s ease;">
+              <span style="font-weight: 800; font-size: 11px; line-height: 1;">${st.stateCode}</span>
+              <span style="font-size: 8.5px; font-family: monospace; font-weight: 700; opacity: 0.95; margin-top: 1px;">${badgeValue}</span>
+            </div>
+          `,
+          iconSize: [38, 38],
+          iconAnchor: [19, 19],
+        });
+
+        const marker = L.marker([coords.lat, coords.lng], { icon: customIcon }).addTo(markersGroup);
+
+        marker.bindPopup(`
+          <div style="font-family: sans-serif; min-width: 185px; padding: 4px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+              <strong style="font-size: 13px; color: #0f172a;">${st.stateName}</strong>
+              <span style="font-size: 10px; background: #f1f5f9; padding: 2px 6px; border-radius: 4px; font-weight: 600; color: #334155;">${st.riskLevel}</span>
+            </div>
+            <div style="display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 3px;">
+              <span style="color: #64748b;">${t.thPending}:</span>
+              <strong style="color: #0f172a;">${st.pendingLoad.toLocaleString()}</strong>
+            </div>
+            <div style="display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 3px;">
+              <span style="color: #64748b;">${t.thSlaCompliance}:</span>
+              <strong style="color: ${st.slaCompliancePct > 85 ? '#059669' : '#d97706'};">${st.slaCompliancePct}%</strong>
+            </div>
+            <div style="display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 3px;">
+              <span style="color: #64748b;">${t.thResolved}:</span>
+              <strong style="color: #0f172a;">${(st.resolvedCount ?? 0).toLocaleString()}</strong>
+            </div>
+            <div style="display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 6px;">
+              <span style="color: #64748b;">ML Hotspot Status:</span>
+              <strong style="color: ${st.isPredictedHotspot ? '#b91c1c' : '#059669'};">${st.isPredictedHotspot ? 'Active Surge Alert' : 'Normal Load'}</strong>
+            </div>
+            <div style="font-size: 10px; text-align: center; color: #0f172a; font-weight: bold; padding-top: 5px; border-top: 1px solid #e2e8f0; cursor: pointer;">
+              ${t.districtDetails} (${st.districts.length} Districts) →
+            </div>
+          </div>
+        `);
+
+        marker.on('click', () => {
+          onSelectState(st);
+        });
+      });
+    }
+  }, [states, activeLayer, selectedState, language]);
+
+  return (
+    <div className="space-y-3">
+      {/* Interactive Layer Filters + Reset button */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1 bg-slate-100/90 p-1 rounded-xl border border-slate-200/80 text-xs">
+          <button
+            type="button"
+            onClick={() => onLayerChange('pending')}
+            className={`px-3 py-1.5 rounded-lg font-semibold transition-all cursor-pointer whitespace-nowrap ${
+              activeLayer === 'pending'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            {t.pendingBacklog}
+          </button>
+          <button
+            type="button"
+            onClick={() => onLayerChange('sla')}
+            className={`px-3 py-1.5 rounded-lg font-semibold transition-all cursor-pointer whitespace-nowrap ${
+              activeLayer === 'sla'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            {t.slaCompliance}
+          </button>
+          <button
+            type="button"
+            onClick={() => onLayerChange('hotspots')}
+            className={`px-3 py-1.5 rounded-lg font-semibold transition-all cursor-pointer whitespace-nowrap ${
+              activeLayer === 'hotspots'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            {t.regionalHotspots}
+          </button>
+        </div>
+
+        {selectedState && (
+          <button
+            type="button"
+            onClick={() => onSelectState(null)}
+            className="text-xs text-slate-700 font-semibold hover:text-slate-950 flex items-center gap-1 cursor-pointer bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200"
+          >
+            <RotateCcw size={12} />
+            {t.resetAllIndia} ({selectedState.stateName})
+          </button>
+        )}
+      </div>
+
+      {/* Clean Leaflet Stage */}
+      <div className="w-full h-[380px] sm:h-[420px] rounded-xl border border-slate-200/80 overflow-hidden relative shadow-2xs">
+        <div ref={mapContainerRef} className="w-full h-full" />
+      </div>
+
+      {/* Selected State District Breakdown Table if drilled down */}
+      {selectedState && (
+        <div className="bg-slate-50 p-4 rounded-xl border border-slate-200/80 space-y-3 animate-in fade-in duration-150">
+          <div className="flex items-center justify-between">
+            <div>
+              <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                {selectedState.stateName} — {t.districtBreakdown}
+              </h4>
+              <p className="text-[11px] text-slate-500">
+                {selectedState.pendingLoad.toLocaleString()} {t.pendingCases} ({selectedState.districts.length} {t.jurisdictionsCount})
+              </p>
+            </div>
+            <button
+              onClick={() => onSelectState(null)}
+              className="text-xs text-slate-500 hover:text-slate-800 font-semibold cursor-pointer"
+            >
+              {t.close} ✕
+            </button>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="bg-white border-y border-slate-200 text-slate-500 uppercase text-[10px]">
+                  <th className="py-2 px-2.5">{t.thDistrict}</th>
+                  <th className="py-2 px-2.5">{t.thPending}</th>
+                  <th className="py-2 px-2.5">{t.thResolved}</th>
+                  <th className="py-2 px-2.5">{t.thSlaCompliance}</th>
+                  <th className="py-2 px-2.5">{t.thPrimaryIssue}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200/60 bg-white">
+                {selectedState.districts.map((d) => (
+                  <tr key={d.districtName} className="hover:bg-slate-50 transition-colors">
+                    <td className="py-2 px-2.5 font-semibold text-slate-900">{d.districtName}</td>
+                    <td className="py-2 px-2.5 font-mono font-semibold text-slate-900">{d.pendingLoad.toLocaleString()}</td>
+                    <td className="py-2 px-2.5 font-mono text-slate-600">{d.resolvedCount.toLocaleString()}</td>
+                    <td className="py-2 px-2.5 font-mono font-semibold text-slate-900">{d.slaCompliancePct}%</td>
+                    <td className="py-2 px-2.5 text-slate-600 truncate max-w-xs">{d.topIssue}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
